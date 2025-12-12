@@ -72,14 +72,15 @@ function App() {
   const [isDetecting, setIsDetecting] = useState(false);
   const [history, setHistory] = useState([]);
   const [showHistory, setShowHistory] = useState(false);
-  const [lastGesture, setLastGesture] = useState("");
-  const [gestureCount, setGestureCount] = useState(0);
+  const [cameraError, setCameraError] = useState(null);
   
   const webcamRef = useRef(null);
   const canvasRef = useRef(null);
   const handsRef = useRef(null);
   const cameraRef = useRef(null);
   const lastDetectionTime = useRef(0);
+  const lastGestureRef = useRef("");
+  const gestureCountRef = useRef(0);
 
   useEffect(() => {
     loadHistory();
@@ -95,38 +96,48 @@ function App() {
   };
 
   const startDetection = () => {
-    if (!webcamRef.current) return;
-    
-    const hands = new Hands({
-      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
-    });
-    
-    hands.setOptions({
-      maxNumHands: 1,
-      modelComplexity: 1,
-      minDetectionConfidence: 0.7,
-      minTrackingConfidence: 0.7,
-    });
-    
-    hands.onResults(onResults);
-    handsRef.current = hands;
-    
-    if (webcamRef.current && webcamRef.current.video) {
-      const camera = new Camera(webcamRef.current.video, {
-        onFrame: async () => {
-          if (webcamRef.current && webcamRef.current.video) {
-            await hands.send({ image: webcamRef.current.video });
-          }
-        },
-        width: 1280,
-        height: 720,
-      });
-      camera.start();
-      cameraRef.current = camera;
+    if (!webcamRef.current) {
+      toast.error("Camera not initialized");
+      return;
     }
     
-    setIsDetecting(true);
-    toast.success("Hand detection started!");
+    try {
+      const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+      });
+      
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.7,
+      });
+      
+      hands.onResults(onResults);
+      handsRef.current = hands;
+      
+      if (webcamRef.current && webcamRef.current.video) {
+        const camera = new Camera(webcamRef.current.video, {
+          onFrame: async () => {
+            if (webcamRef.current && webcamRef.current.video) {
+              await hands.send({ image: webcamRef.current.video });
+            }
+          },
+          width: 1280,
+          height: 720,
+        });
+        camera.start();
+        cameraRef.current = camera;
+      }
+      
+      setIsDetecting(true);
+      setCameraError(null);
+      toast.success("Hand detection started!");
+    } catch (error) {
+      console.error("Failed to start detection:", error);
+      setCameraError(error.message);
+      toast.error("Failed to start detection");
+    }
   };
 
   const stopDetection = () => {
@@ -162,19 +173,20 @@ function App() {
       });
       
       const now = Date.now();
-      if (now - lastDetectionTime.current > 1000) {
+      if (now - lastDetectionTime.current > 1500) {
         const gesture = recognizeGesture(landmarks);
         if (gesture) {
-          if (gesture === lastGesture) {
-            setGestureCount(prev => prev + 1);
-            if (gestureCount >= 1) {
+          if (gesture === lastGestureRef.current) {
+            gestureCountRef.current += 1;
+            if (gestureCountRef.current >= 2) {
               setRecognizedText(prev => prev + gesture);
-              setLastGesture("");
-              setGestureCount(0);
+              lastGestureRef.current = "";
+              gestureCountRef.current = 0;
+              toast.success(`Detected: ${gesture}`, { duration: 1000 });
             }
           } else {
-            setLastGesture(gesture);
-            setGestureCount(1);
+            lastGestureRef.current = gesture;
+            gestureCountRef.current = 1;
           }
           lastDetectionTime.current = now;
         }
@@ -224,8 +236,8 @@ function App() {
   const handleClear = () => {
     setRecognizedText("");
     setTranslatedText("");
-    setLastGesture("");
-    setGestureCount(0);
+    lastGestureRef.current = "";
+    gestureCountRef.current = 0;
     toast.info("Text cleared");
   };
 
@@ -265,6 +277,11 @@ function App() {
                   height: 720,
                   facingMode: "user",
                 }}
+                onUserMediaError={(error) => {
+                  console.error("Camera error:", error);
+                  setCameraError("Camera access denied or not available");
+                  toast.error("Camera access required");
+                }}
               />
               <canvas
                 ref={canvasRef}
@@ -273,7 +290,17 @@ function App() {
                 height={720}
               />
               
-              {isDetecting && (
+              {cameraError && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+                  <div className="text-center p-8 bg-white/10 backdrop-blur-md rounded-xl border border-white/20">
+                    <p className="text-white text-lg mb-2">Camera Error</p>
+                    <p className="text-zinc-300 text-sm">{cameraError}</p>
+                    <p className="text-zinc-400 text-xs mt-2">Please allow camera access to use this feature</p>
+                  </div>
+                </div>
+              )}
+              
+              {isDetecting && !cameraError && (
                 <div className="absolute top-4 right-4 px-4 py-2 rounded-full bg-accent/90 backdrop-blur-md text-white font-medium shadow-lg animate-pulse" data-testid="detecting-indicator">
                   <span className="inline-block w-2 h-2 rounded-full bg-white mr-2 animate-pulse"></span>
                   Detecting
